@@ -23,14 +23,33 @@ local v9 = {}
 local v10 = os.clock()
 local v14 = false -- Auto Tycoon
 local v15_running = false
+local running = true
 
 local TELEPORT_HEIGHT_OFFSET = 3
-local TELEPORT_DELAY = 0.5
-local SCAN_COOLDOWN = 0.2
+local userIdStr = tostring(localPlayer.UserId)
+local avatarThumbs = {}
 
-if getgenv().ActiveTycoonName == nil then
-  getgenv().ActiveTycoonName = "Tycoon2"
-end
+-- Cache thumbnail avatar untuk mendeteksi pemilik tycoon
+task.spawn(function()
+  for _, thumbType in ipairs({
+    Enum.ThumbnailType.HeadShot,
+    Enum.ThumbnailType.AvatarBust,
+    Enum.ThumbnailType.AvatarThumbnail,
+  }) do
+    for _, thumbSize in ipairs({
+      Enum.ThumbnailSize.Size60x60,
+      Enum.ThumbnailSize.Size150x150,
+      Enum.ThumbnailSize.Size420x420,
+    }) do
+      pcall(function()
+        local url = players:GetUserThumbnailAsync(localPlayer.UserId, thumbType, thumbSize)
+        if url ~= "" then
+          avatarThumbs[url] = true
+        end
+      end)
+    end
+  end
+end)
 
 local color = Color3.fromRGB(254, 230, 142)
 local color2 = Color3.fromRGB(253, 248, 192)
@@ -96,75 +115,262 @@ local function f3(p5)
   end
 end
 
-local function getCharacter()
-  local character = localPlayer.Character
-  if character and character:FindFirstChild("HumanoidRootPart") then
-    return character
+local function getHRP()
+  local char = localPlayer.Character
+  local hrp = char and char:FindFirstChild("HumanoidRootPart")
+  local hum = char and char:FindFirstChildOfClass("Humanoid")
+  if hrp and hum and hum.Health > 0 then
+    return char, hrp
   end
-  return nil
 end
 
-local function getCashButtonsFolder()
-  local tycoonsFolder = workspace:FindFirstChild("TYCOONS")
-  if tycoonsFolder then
-    local activeTycoon = tycoonsFolder:FindFirstChild(getgenv().ActiveTycoonName)
-    if activeTycoon then
-      local activeSub = activeTycoon:FindFirstChild("ACTIVE_TYCOON")
-      if activeSub then
-        local cashButtons = activeSub:FindFirstChild("CashButtons")
-        if cashButtons then
-          return cashButtons
-        end
-      end
-    end
+local function getChildPath(root, ...)
+  local curr = root
+  for _, name in ipairs({ ... }) do
+    curr = curr and curr:FindFirstChild(name)
+  end
+  return curr
+end
 
-    for _, tycoon in ipairs(tycoonsFolder:GetChildren()) do
-      local activeSub = tycoon:FindFirstChild("ACTIVE_TYCOON")
-      if activeSub then
-        local cashButtons = activeSub:FindFirstChild("CashButtons")
-        if cashButtons then
-          getgenv().ActiveTycoonName = tycoon.Name
-          return cashButtons
-        end
-      end
+local function getBasePart(obj)
+  if not obj then
+    return nil
+  elseif obj:IsA("BasePart") then
+    return obj
+  else
+    return obj:IsA("Model") and obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+  end
+end
+
+local function fireTouch(part)
+  local _, hrp = getHRP()
+  if not (firetouchinterest and hrp and part and part.Parent) then
+    return false
+  end
+  return pcall(function()
+    firetouchinterest(hrp, part, 0)
+    task.wait(0.05)
+    firetouchinterest(hrp, part, 1)
+  end)
+end
+
+local function isAvatarMatch(assetUrl)
+  if assetUrl == "" then
+    return false
+  elseif avatarThumbs[assetUrl] then
+    return true
+  else
+    local lower = assetUrl:lower()
+    if lower:find("rbxthumb://", 1, true) then
+      return lower:find("type=avatar", 1, true) ~= nil and lower:match("[?&/]id=(%d+)") == userIdStr
+    end
+    return lower:match("userid=(%d+)") == userIdStr
+  end
+end
+
+local function scoreOwner(obj)
+  for attrName, attrVal in pairs(obj:GetAttributes()) do
+    if attrName:lower():find("owner")
+      and (attrVal == localPlayer.UserId or attrVal == userIdStr or attrVal == localPlayer.Name) then
+      return 100
     end
   end
 
-  for _, item in ipairs(workspace:GetDescendants()) do
-    if item.Name == "CashButtons" and item.Parent and item.Parent.Name == "ACTIVE_TYCOON" then
-      return item
+  if obj:IsA("ValueBase") and obj.Name:lower():find("owner") then
+    if obj.Value == localPlayer or obj.Value == localPlayer.UserId
+      or obj.Value == localPlayer.Name or obj.Value == userIdStr then
+      return 100
     end
+    return 0
   end
 
-  return nil
+  if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+    return isAvatarMatch(obj.Image) and 80 or 0
+  elseif obj:IsA("Decal") then
+    return isAvatarMatch(obj.Texture) and 80 or 0
+  elseif obj:IsA("ViewportFrame") then
+    return obj:FindFirstChild(localPlayer.Name, true) and 70 or 0
+  elseif obj:IsA("TextLabel") then
+    return (obj.Text == localPlayer.Name or obj.Text == "@" .. localPlayer.Name) and 60 or 0
+  end
+
+  return 0
 end
 
-local function isGreenColor(c)
-  return c.G > 0.5 and c.G > (c.R * 1.2) and c.G > (c.B * 1.2)
-end
+local lastScan = -10
+local lockedTycoon, fallbackTycoon
 
-local function findGreenTycoonPart()
-  local cashButtonsFolder = getCashButtonsFolder()
-  local character = getCharacter()
-  if not cashButtonsFolder or not character then
+local function getMyTycoon()
+  local tycoons = workspace:FindFirstChild("TYCOONS")
+  if not tycoons then
     return nil
   end
 
-  local hrp = character.HumanoidRootPart
-  local nearestPartCFrame = nil
+  if lockedTycoon and lockedTycoon.Parent == tycoons then
+    return lockedTycoon
+  elseif os.clock() - lastScan < 4 then
+    return fallbackTycoon
+  else
+    lastScan = os.clock()
+    local scores = {}
+
+    for _, tycoon in ipairs(tycoons:GetChildren()) do
+      local best = scoreOwner(tycoon)
+      for _, desc in ipairs(tycoon:GetDescendants()) do
+        best = math.max(best, scoreOwner(desc))
+      end
+      scores[tycoon] = best
+    end
+
+    for _, gui in ipairs(playerGui:GetDescendants()) do
+      if (gui:IsA("SurfaceGui") or gui:IsA("BillboardGui")) and gui.Adornee then
+        for tycoon in pairs(scores) do
+          if gui.Adornee:IsDescendantOf(tycoon) then
+            for _, desc in ipairs(gui:GetDescendants()) do
+              scores[tycoon] = math.max(scores[tycoon], scoreOwner(desc))
+            end
+          end
+        end
+      end
+    end
+
+    local bestTycoon, bestScore, tie = nil, 0, false
+    for tycoon, sc in pairs(scores) do
+      if sc > bestScore then
+        bestTycoon = tycoon
+        bestScore = sc
+        tie = false
+      elseif sc == bestScore and sc > 0 then
+        tie = true
+      end
+    end
+
+    if bestTycoon and not tie then
+      lockedTycoon = bestTycoon
+      return bestTycoon
+    else
+      local _, hrp = getHRP()
+      local minDist = math.huge
+      fallbackTycoon = nil
+
+      for tycoon in pairs(scores) do
+        local atmPart = getBasePart(getChildPath(tycoon, "ACTIVE_TYCOON", "ATM"))
+        if hrp and atmPart and (atmPart.Position - hrp.Position).Magnitude < minDist then
+          minDist = (atmPart.Position - hrp.Position).Magnitude
+          fallbackTycoon = tycoon
+        end
+      end
+
+      return fallbackTycoon
+    end
+  end
+end
+
+local function isGreenColor(col)
+  return col.G > 0.4 and col.G > col.R * 1.25 and col.G > col.B * 1.25
+end
+
+-- === INTI AUTO TYCOON ===
+local cycleIndex = 0
+
+local function stepAutoTycoon()
+  local tycoon = getMyTycoon()
+  local cashButtons = tycoon and getChildPath(tycoon, "ACTIVE_TYCOON", "CashButtons")
+
+  if not cashButtons then
+    warn("CashButtons tidak ditemukan")
+    return
+  end
+
+  local readyButtons = {}
+
+  for _, item in ipairs(cashButtons:GetChildren()) do
+    local greenPart = nil
+    local partsToTouch = {}
+    local seen = {}
+
+    local function addPart(p)
+      if p and p:IsA("BasePart") and not seen[p] then
+        seen[p] = true
+        table.insert(partsToTouch, p)
+      end
+    end
+
+    local boundingBox = item:FindFirstChild("BoundingBox")
+    if boundingBox and boundingBox:IsA("BasePart") and isGreenColor(boundingBox.Color) then
+      greenPart = boundingBox
+    end
+
+    for _, desc in ipairs(item:GetDescendants()) do
+      if not greenPart and desc:IsA("BasePart") and desc.Transparency < 0.95 and isGreenColor(desc.Color) then
+        greenPart = desc
+      end
+    end
+
+    if greenPart then
+      addPart(greenPart)
+      for _, desc in ipairs(item:GetDescendants()) do
+        if desc:IsA("TouchTransmitter") then
+          addPart(desc.Parent)
+        end
+      end
+      addPart(getChildPath(item, "Parts", "Presser"))
+      addPart(boundingBox)
+
+      table.insert(readyButtons, { name = item.Name, parts = partsToTouch })
+    end
+  end
+
+  if #readyButtons == 0 then
+    return
+  end
+
+  cycleIndex = cycleIndex % #readyButtons + 1
+  local target = readyButtons[cycleIndex]
+  local touchedCount = 0
+
+  for _, part in ipairs(target.parts) do
+    if fireTouch(part) then
+      touchedCount = touchedCount + 1
+    end
+  end
+
+  print(string.format("[AutoTycoon] %s (%d/%d parts)", target.name, touchedCount, #target.parts))
+end
+
+-- Fungsi Claim Tycoon & Auto Detect Tycoon Name
+local function claimAndDetectTycoon()
+  local _, hrp = getHRP()
+  if not hrp then
+    return
+  end
+
+  local nearestSpawn = nil
   local shortestDistance = math.huge
 
-  for _, item in ipairs(cashButtonsFolder:GetDescendants()) do
-    if item:IsA("BasePart") and item.Transparency < 1 and isGreenColor(item.Color) then
+  for _, item in ipairs(workspace:GetDescendants()) do
+    if item:IsA("SpawnLocation") then
       local distance = (hrp.Position - item.Position).Magnitude
       if distance < shortestDistance then
         shortestDistance = distance
-        nearestPartCFrame = item.CFrame
+        nearestSpawn = item
       end
     end
   end
 
-  return nearestPartCFrame
+  if nearestSpawn then
+    hrp.CFrame = nearestSpawn.CFrame + Vector3.new(0, TELEPORT_HEIGHT_OFFSET, 0)
+
+    local parentObj = nearestSpawn.Parent
+    while parentObj and parentObj ~= workspace do
+      if parentObj.Parent and parentObj.Parent.Name == "TYCOONS" then
+        lockedTycoon = parentObj
+        fallbackTycoon = parentObj
+        break
+      end
+      parentObj = parentObj.Parent
+    end
+  end
 end
 
 local function f4(p6, p7)
@@ -593,7 +799,7 @@ local text = v13.text
 local font = v13.font
 local left = Enum.TextXAlignment.Left
 
-textLabel2.Text = "SOURPATCH - AIKOOxVIRGO"
+textLabel2.Text = "SOURPATCH - AIKOOxVIRGOO"
 textLabel2.TextColor3 = text
 textLabel2.Font = font
 textLabel2.TextSize = 13
@@ -879,12 +1085,12 @@ f25("Auto Gifts", 66, function() return v1 end, function(p30) v1 = p30 end, func
   f3(true)
 
   task.spawn(function()
-    while v1 do
+    while v1 and running do
       local v62 = f20()
 
       if #v62 > 0 then
         for index7, value7 in ipairs(v62) do
-          if not v1 then
+          if not v1 or not running then
             break
           end
 
@@ -897,9 +1103,7 @@ f25("Auto Gifts", 66, function() return v1 end, function(p30) v1 = p30 end, func
       runService.Heartbeat:Wait()
     end
 
-    if not v14 then
-      f3(false)
-    end
+    f3(false)
     v7 = false
   end)
 end)
@@ -912,7 +1116,7 @@ f25("Auto Cash", 104, function() return v2 end, function(p31) v2 = p31 end, func
   v5 = true
 
   task.spawn(function()
-    while v2 do
+    while v2 and running do
       f5()
       task.wait(0.25)
     end
@@ -929,7 +1133,7 @@ f25("Auto Claim UGC", 142, function() return v3 end, function(p32) v3 = p32 end,
   v6 = true
 
   task.spawn(function()
-    while v3 do
+    while v3 and running do
       if f16() then
         task.spawn(f6, v4)
         task.wait(1.2)
@@ -948,30 +1152,26 @@ f25("Auto Tycoon", 180, function() return v14 end, function(p33) v14 = p33 end, 
   end
 
   v15_running = true
-  f3(true)
 
   task.spawn(function()
-    while v14 do
-      local targetCFrame = findGreenTycoonPart()
-      local character = getCharacter()
-
-      if targetCFrame and character and character:FindFirstChild("HumanoidRootPart") then
-        character.HumanoidRootPart.CFrame = targetCFrame + Vector3.new(0, TELEPORT_HEIGHT_OFFSET, 0)
-        task.wait(TELEPORT_DELAY)
+    while running do
+      if v14 then
+        local ok, err = pcall(stepAutoTycoon)
+        if not ok then
+          warn("[AutoTycoon Error]: " .. tostring(err))
+        end
+        task.wait(0.6)
       else
-        task.wait(SCAN_COOLDOWN)
+        task.wait(0.2)
       end
     end
 
-    if not v1 then
-      f3(false)
-    end
     v15_running = false
   end)
 end)
 
 local textBox = Instance.new("TextBox")
-local udim22 = UDim2.new(0, 62, 0, 30)
+local udim22 = UDim2.new(0, 46, 0, 30)
 local udim23 = UDim2.new(0, 8, 0, 220)
 local bgTop3 = v13.bgTop
 local text8 = v13.text
@@ -992,11 +1192,12 @@ f7(textBox, v13.stroke, 2)
 f14(textBox, 1.4)
 textBox.FocusLost:Connect(function() v4 = tonumber(textBox.Text) or v4 end)
 
-f24("Cash", 76, 220, 82, f5)
-f24("UGC", 164, 220, 84, function() task.spawn(f6, v4) end)
+f24("Claim", 58, 220, 62, claimAndDetectTycoon)
+f24("Cash", 124, 220, 60, f5)
+f24("UGC", 188, 220, 60, function() task.spawn(f6, v4) end)
 
 task.spawn(function()
-  while sourpatchAikooGui2.Parent do
+  while sourpatchAikooGui2.Parent and running do
     pcall(f23)
     local v63, v64 = f16()
 
@@ -1017,6 +1218,7 @@ v46.MouseButton1Click:Connect(function()
 end)
 
 v47.MouseButton1Click:Connect(function()
+  running = false
   v1 = false
   v2 = false
   v3 = false
