@@ -171,6 +171,15 @@ local function plotFull()
 	return used ~= nil and total ~= nil and used >= total
 end
 
+local visitedRing -- posisi Ring yang terakhir didatangi
+
+local function ringPosition()
+	local guide = workspace:FindFirstChild("TutorialGuide")
+	local ring = guide and guide:FindFirstChild("Ring")
+	local part = ring and partOf(ring)
+	return part and part.Position
+end
+
 local function clickRing()
 	local guide = workspace:FindFirstChild("TutorialGuide")
 	local ring = guide and guide:FindFirstChild("Ring")
@@ -235,15 +244,24 @@ local function gotoNest(nest)
 end
 
 local pendingEgg -- telur yang sudah dibeli tapi belum ditaruh
+local failCount = setmetatable({}, { __mode = "k" }) -- gagal ditaruh di Nest
+
+local lastStage
+local function stage(text)
+	if text ~= lastStage then
+		lastStage = text
+		print("[AutoPlay]", text)
+	end
+end
 
 local function findEggTool()
 	local char, bag = player.Character, player.Backpack
-	if pendingEgg and (pendingEgg.Parent == char or pendingEgg.Parent == bag) then
+	if pendingEgg and (failCount[pendingEgg] or 0) < 2 and (pendingEgg.Parent == char or pendingEgg.Parent == bag) then
 		return pendingEgg
 	end
 	for _, container in ipairs({ char, bag }) do
 		for _, t in ipairs(container:GetChildren()) do
-			if t:IsA("Tool") and t.Name:lower():find("egg") then return t end
+			if t:IsA("Tool") and t.Name:lower():find("egg") and (failCount[t] or 0) < 2 then return t end
 		end
 	end
 end
@@ -275,8 +293,23 @@ local function placeEgg()
 		end
 		task.wait(0.1)
 	end
-	if nestEmpty() then warn("Telur belum tertaruh di Nest") end
+	local notEgg = false
+	if nestEmpty() then
+		warn("Belum tertaruh di Nest:", tool and tool.Name or "tidak ada tool")
+		if tool then
+			failCount[tool] = (failCount[tool] or 0) + 1
+			notEgg = failCount[tool] >= 2
+		end
+	end
 	unlock()
+
+	-- 2x gagal: kemungkinan hewan, bawa ke kandang
+	if notEgg then
+		pendingEgg = nil
+		newTool = tool
+		stage("Item bukan telur, bawa ke kandang: " .. tool.Name)
+		clickRing()
+	end
 end
 
 local function hatchEgg()
@@ -354,16 +387,29 @@ task.spawn(function()
 	while task.wait(delayBuy) do
 		local coins = getCoins()
 		if not autoBuy then continue end
+		local ringPos = ringPosition()
+		if not ringPos then
+			visitedRing = nil
+		elseif not visitedRing or (ringPos - visitedRing).Magnitude > 5 then
+			stage("Ke Ring")
+			clickRing() -- sekali per posisi Ring, lalu lanjut
+			visitedRing = ringPos
+			task.wait(1)
+			continue
+		end
 		if not nestEmpty() then
+			stage("Pecahkan telur")
 			hatchEgg() -- Nest masih terisi (atau plot belum ketemu), jangan beli
 			continue
 		end
 		if findEggTool() then
+			stage("Taruh telur")
 			placeEgg() -- taruh telur yang sudah ada dulu
 			hatchEgg()
 			continue
 		end
 
+		stage("Cari telur untuk dibeli, koin " .. tostring(coins))
 		for _, egg in ipairs(Eggs:GetChildren()) do
 			if selected ~= "Semua" and egg.Name ~= selected then continue end
 			if lastTry[egg] and os.clock() - lastTry[egg] < 3 then continue end
