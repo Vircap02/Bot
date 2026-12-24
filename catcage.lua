@@ -2,6 +2,11 @@
 --  Cat Cage & Hatch Hub
 --==============================================================
 
+-- Tunggu game selesai load (penting untuk auto exec)
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
 getgenv().YonohubGuiSource = "https://raw.githubusercontent.com/Vircap02/Library/refs/heads/main/yonohub.lua"
 local Rayfield = loadstring(game:HttpGet("https://raw.githubusercontent.com/Vircap02/Library/refs/heads/main/YonohubGui_RayfieldCompat.lua"))()
 
@@ -47,7 +52,7 @@ local Remote = {
 
 local State = {
 	-- Farm
-	AutoPlay = false,
+	AutoPlay = true, -- langsung ON saat di-execute
 	ActiveToken = nil,
 	CageFilter = "Semua",
 	SkipIndexed = true,
