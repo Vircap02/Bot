@@ -603,6 +603,7 @@ end
 local carryStartTime = nil
 local lastPromptTime = 0
 local collectingCash = false
+local redCost = 0 -- harga hatch terakhir yang berwarna merah
 
 local function isRed(color)
 	return color.R > 0.6 and color.G < color.R * 0.6 and color.B < color.R * 0.6
@@ -644,6 +645,21 @@ local function getPriceStatus()
 	return "ok"
 end
 
+-- Ambil angka dari teks harga, contoh "$2.1K" jadi 2100
+local function getCardPrice()
+	local gui = LocalPlayer:FindFirstChild("PlayerGui")
+	local price = gui
+	for _, name in ipairs({ "MainUI", "CatCard", "Cost", "Price" }) do
+		price = price and price:FindFirstChild(name)
+	end
+	if not price then
+		return 0
+	end
+
+	local text = price.Text:gsub("<.->", ""):gsub(",", "")
+	return parseCashText(text:match("[%d%.]+%s*[KMBTkmbt]?") or "") or 0
+end
+
 local function handleCarriedEgg(plot)
 	carryStartTime = carryStartTime or os.clock()
 
@@ -661,6 +677,9 @@ local function handleCarriedEgg(plot)
 
 	local timedOut = os.clock() - carryStartTime >= State.DiscardTimeout
 	if Remote.DiscardEgg and (status == "merah" or failedFlag or timedOut) then
+		if status == "merah" then
+			redCost = getCardPrice()
+		end
 		Remote.DiscardEgg:FireServer()
 		carryStartTime = nil
 		failedFlag = false
@@ -675,8 +694,9 @@ local function handleCageAndCash(plot)
 	-- Cash kurang buat hatch: kumpulkan sampai Target Cash
 	if not prompt and tooExpensive then
 		collectingCash = true
-	elseif collectingCash and cash >= State.TargetCash then
+	elseif collectingCash and cash >= math.max(State.TargetCash, redCost) then
 		collectingCash = false
+		redCost = 0
 	end
 
 	-- Incubator penuh selalu diutamakan untuk collect
@@ -710,6 +730,7 @@ local function farmStep()
 		carryStartTime = nil
 		failedFlag = false
 		collectingCash = false
+		redCost = 0
 		return
 	end
 
@@ -1027,7 +1048,7 @@ addToggle(MainTab, "Skip Cat yang Sudah di Index", "SkipIndexed")
 MainTab:CreateButton({ Name = "Cek Info Cage (Debug)", Callback = printCageInfo })
 
 MainTab:CreateSection("Pengaturan Cash")
-addInput(MainTab, "Target Cash", "Contoh: 250K atau 5M (0 = secukupnya)", function(text)
+addInput(MainTab, "Target Cash", "Contoh: 250K atau 5M (0 = ikut harga hatch)", function(text)
 	State.TargetCash = parseCashText(text) or 0
 end)
 
