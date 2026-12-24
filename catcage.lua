@@ -604,6 +604,46 @@ local carryStartTime = nil
 local lastPromptTime = 0
 local collectingCash = false
 
+local function isRed(color)
+	return color.R > 0.6 and color.G < color.R * 0.6 and color.B < color.R * 0.6
+end
+
+-- Return: "ok" (boleh hatch), "merah" (cash kurang), atau nil (kartu belum tampil)
+local function getPriceStatus()
+	local gui = LocalPlayer:FindFirstChild("PlayerGui")
+	local price = gui
+	for _, name in ipairs({ "MainUI", "CatCard", "Cost", "Price" }) do
+		price = price and price:FindFirstChild(name)
+	end
+	if not price then
+		return nil
+	end
+
+	local object = price
+	while object and object ~= gui do
+		if object:IsA("GuiObject") and not object.Visible then
+			return nil
+		elseif object:IsA("ScreenGui") and not object.Enabled then
+			return nil
+		end
+		object = object.Parent
+	end
+
+	-- Warna bisa dari TextColor3, UIGradient, atau tag <font> di RichText
+	if isRed(price.TextColor3) then
+		return "merah"
+	end
+	local gradient = price:FindFirstChildOfClass("UIGradient")
+	if gradient and gradient.Enabled and isRed(gradient.Color.Keypoints[1].Value) then
+		return "merah"
+	end
+	local hex = price.RichText and price.Text:match('color="#(%x%x%x%x%x%x)"')
+	if hex and isRed(Color3.fromHex(hex)) then
+		return "merah"
+	end
+	return "ok"
+end
+
 local function handleCarriedEgg(plot)
 	carryStartTime = carryStartTime or os.clock()
 
@@ -612,12 +652,15 @@ local function handleCarriedEgg(plot)
 		smartTeleport(incubatorCF + Vector3.new(0, 3, 0), 8)
 	end
 
-	if Remote.HatchEgg then
+	-- Tunggu 0.5 detik supaya kartu dan warna harganya sempat ter-update
+	local status = os.clock() - carryStartTime >= 0.5 and getPriceStatus() or nil
+
+	if Remote.HatchEgg and status == "ok" then
 		Remote.HatchEgg:FireServer()
 	end
 
 	local timedOut = os.clock() - carryStartTime >= State.DiscardTimeout
-	if Remote.DiscardEgg and (failedFlag or timedOut) then
+	if Remote.DiscardEgg and (status == "merah" or failedFlag or timedOut) then
 		Remote.DiscardEgg:FireServer()
 		carryStartTime = nil
 		failedFlag = false
@@ -791,10 +834,28 @@ local function isOnGreen(spinner, segments)
 	return false
 end
 
+-- Sembunyikan tombol Hatch pakai Robux
+local function blockRobuxButton()
+	local gui = LocalPlayer:FindFirstChild("PlayerGui")
+	local node = gui
+	for _, name in ipairs({ "MainUI", "CatCard", "Hatch", "Robux" }) do
+		node = node and node:FindFirstChild(name)
+	end
+	if node and node:IsA("GuiObject") then
+		node.Visible = false
+		pcall(function()
+			node.Interactable = false
+		end)
+	end
+end
+
+RunService.RenderStepped:Connect(blockRobuxButton)
+
 local function pressButton(button)
 	if typeof(firesignal) == "function" then
 		firesignal(button.Activated)
 	else
+		blockRobuxButton() -- pastikan klik layar tidak kena tombol Robux
 		local input = game:GetService("VirtualInputManager")
 		local inset = game:GetService("GuiService"):GetGuiInset()
 		local center = button.AbsolutePosition + button.AbsoluteSize / 2 + inset
