@@ -11,7 +11,7 @@ local Eggs = workspace:WaitForChild("ConveyorEggs")
 
 local autoBuy = false
 local autoRing, autoPen, autoReady, sellWhenFull = false, false, false, false
-local delayBuy = 0.1
+local delayBuy = 0.03
 local reserve = 0
 local selected = "Semua"
 local lastTry = setmetatable({}, { __mode = "k" })
@@ -26,6 +26,58 @@ local function parseNumber(v)
 	if not num then return nil end
 	return tonumber(num) * (SUFFIX[suf] or 1)
 end
+
+-- ===== FILTER BERBAYAR (ROBUX / GAMEPASS) =====
+local PAID = { "robux", "r$", "\238\128\130", "gamepass", "game pass", "devproduct", "productid", "passid", "premium", "vip", "skip", "instant", "lewati" }
+
+local function hasPaid(v)
+	local s = tostring(v):lower()
+	for _, k in ipairs(PAID) do
+		if s:find(k, 1, true) then return true end
+	end
+	return false
+end
+
+local function isPaid(root)
+	if not root then return false end
+	local list = root:GetDescendants()
+	table.insert(list, 1, root)
+	for _, o in ipairs(list) do
+		if o ~= root and o.Name == "SkipPrompt" then continue end -- sudah dimatikan terpisah
+		if hasPaid(o.Name) then return true end
+		for n, v in pairs(o:GetAttributes()) do
+			if hasPaid(n) or hasPaid(v) then return true end
+		end
+		if o:IsA("ProximityPrompt") and (hasPaid(o.ActionText) or hasPaid(o.ObjectText)) then return true end
+		if (o:IsA("TextLabel") or o:IsA("TextButton")) and hasPaid(o.Text) then return true end
+		if o:IsA("StringValue") and hasPaid(o.Value) then return true end
+	end
+	return false
+end
+
+local function safeFire(prompt)
+	if not prompt or not fireproximityprompt then return false end
+	if isPaid(prompt) then
+		warn("Diblokir (berbayar):", prompt:GetFullName())
+		return false
+	end
+	prompt.HoldDuration = 0
+	fireproximityprompt(prompt)
+	task.wait(0.05)
+	return true
+end
+-- =============================================
+
+-- Matikan SkipPrompt (skip berbayar). OpenPrompt tidak disentuh.
+local function disableSkip(p)
+	if p.Name ~= "SkipPrompt" or not p:IsA("ProximityPrompt") then return end
+	p.Enabled = false
+	p:GetPropertyChangedSignal("Enabled"):Connect(function()
+		if p.Enabled then p.Enabled = false end
+	end)
+end
+workspace.DescendantAdded:Connect(disableSkip)
+for _, d in ipairs(workspace:GetDescendants()) do disableSkip(d) end
 
 local function getCoins()
 	local ok, obj = pcall(function()
@@ -125,13 +177,7 @@ end
 
 myPlot = findPlot()
 
-
 local StartHold = RS.Packages.Knit.Services:WaitForChild("NestService"):WaitForChild("RF"):WaitForChild("StartHold")
-
-local function nestCount()
-	local nest = myPlot and myPlot:FindFirstChild("Nest")
-	return nest and #nest:GetDescendants() or 0
-end
 
 local VIM = game:GetService("VirtualInputManager")
 local clickCount = 1
@@ -163,7 +209,6 @@ player.ChildAdded:Connect(function(c)
 	if c:IsA("Backpack") then watch(c) end
 end)
 
-
 local function plotFull()
 	if not myPlot then return false end
 	local used = myPlot:GetAttribute("SlotsUsed")
@@ -178,6 +223,13 @@ local function ringPosition()
 	local ring = guide and guide:FindFirstChild("Ring")
 	local part = ring and partOf(ring)
 	return part and part.Position
+end
+
+local function uiButtonAt(x, y)
+	for _, gui in ipairs(player.PlayerGui:GetGuiObjectsAtPosition(x, y)) do
+		if gui:IsA("GuiButton") then return true end
+	end
+	return false
 end
 
 local function clickRing()
@@ -196,15 +248,15 @@ local function clickRing()
 
 	if newTool and newTool.Parent == player.Backpack then
 		hum:EquipTool(newTool)
-		task.wait(0.3)
+		task.wait(0.1)
 	end
 
 	-- jalan kaki ke ring agar sentuhan terdeteksi
 	local target = ringCFrame.Position
 	root.CFrame = CFrame.new(target + Vector3.new(0, 3, 8))
-	task.wait(0.3)
+	task.wait(0.1)
 	hum:MoveTo(target)
-	task.wait(1.2)
+	task.wait(0.6)
 
 	-- klik
 	local camera = workspace.CurrentCamera
@@ -212,6 +264,11 @@ local function clickRing()
 		camera.CFrame = CFrame.lookAt(camera.CFrame.Position, target)
 		task.wait()
 		local pos = camera:WorldToViewportPoint(target)
+		local screen = camera:WorldToScreenPoint(target)
+		if uiButtonAt(screen.X, screen.Y) then
+			warn("Klik dibatalkan: ada tombol UI di posisi Ring")
+			break
+		end
 		local ok = pcall(function()
 			VIM:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0)
 			task.wait(0.05)
@@ -239,7 +296,7 @@ local function gotoNest(nest)
 	local bedding = nest:FindFirstChild("Bedding")
 	if root and bedding and (root.Position - bedding.Position).Magnitude > 8 then
 		root.CFrame = bedding.CFrame + Vector3.new(0, 4, 0)
-		task.wait(0.5)
+		task.wait(0.15)
 	end
 end
 
@@ -276,15 +333,12 @@ local function placeEgg()
 	local tool = findEggTool()
 	if tool and tool.Parent ~= player.Character then
 		hum:EquipTool(tool)
-		task.wait(0.4)
+		task.wait(0.1)
 	end
 
 	local bedding = nest:FindFirstChild("Bedding")
 	local prompt = bedding and bedding:FindFirstChild("PlacePrompt")
-	if prompt and fireproximityprompt then
-		fireproximityprompt(prompt)
-		task.wait(prompt.HoldDuration + 0.2)
-	end
+	if prompt then safeFire(prompt) end
 
 	for _ = 1, 30 do
 		if not nestEmpty() then
@@ -320,39 +374,43 @@ local function hatchEgg()
 		if not nest then return end
 		local crackAt = nest:GetAttribute("CrackAt")
 		if not crackAt or workspace:GetServerTimeNow() >= crackAt then
+			print("[Tetas] StartHold, CrackAt:", crackAt)
 			lock()
 			gotoNest(nest)
-			local ok, err = pcall(function() return StartHold:InvokeServer() end)
-			if not ok then warn("StartHold gagal:", err) end
+			local open = nest:FindFirstChild("OpenPrompt", true)
+			if open and open.Enabled and fireproximityprompt then
+				print("[Tetas] OpenPrompt:", open:GetFullName())
+				safeFire(open)
+			else
+				local ok, err = pcall(function() return StartHold:InvokeServer() end)
+				if not ok then warn("StartHold gagal:", err) end
+			end
 			unlock()
 		end
-		task.wait(1)
+		task.wait(0.1)
 	end
 
 	if nestEmpty() then
-		task.wait(1)
+		task.wait(0.3)
 		if autoRing and newTool then clickRing() end
 	end
 end
 
 local function buyEgg(egg)
 	local root = getRoot()
-	if not root then return end
+	if not root or isPaid(egg) then return end
 	lock()
 	root.CFrame = egg:GetPivot() + Vector3.new(0, 3, 0)
-	task.wait(0.3)
+	task.wait(0.1)
 
 	newTool = nil
 	local ok, result = pcall(function() return Buy:InvokeServer(egg) end)
 	print("Remote:", egg.Name, ok, result)
 
 	local prompt = egg:FindFirstChildWhichIsA("ProximityPrompt", true)
-	if prompt and fireproximityprompt and egg.Parent then
-		fireproximityprompt(prompt)
-		task.wait(prompt.HoldDuration + 0.2)
-	end
+	if prompt and egg.Parent then safeFire(prompt) end
 
-	task.wait(0.5)
+	task.wait(0.15)
 	pendingEgg = newTool
 	unlock()
 	placeEgg()
@@ -394,7 +452,7 @@ task.spawn(function()
 			stage("Ke Ring")
 			clickRing() -- sekali per posisi Ring, lalu lanjut
 			visitedRing = ringPos
-			task.wait(1)
+			task.wait(0.2)
 			continue
 		end
 		if not nestEmpty() then
@@ -411,8 +469,9 @@ task.spawn(function()
 
 		stage("Cari telur untuk dibeli, koin " .. tostring(coins))
 		for _, egg in ipairs(Eggs:GetChildren()) do
+			if isPaid(egg) then continue end
 			if selected ~= "Semua" and egg.Name ~= selected then continue end
-			if lastTry[egg] and os.clock() - lastTry[egg] < 3 then continue end
+			if lastTry[egg] and os.clock() - lastTry[egg] < 1 then continue end
 
 			local price = getPrice(egg)
 			if (price and coins - price >= reserve) or (not price and ignorePrice) then
@@ -438,14 +497,12 @@ task.spawn(function()
 	end
 end)
 
--- Auto Click Ring
 -- Deteksi prompt saat menaruh manual
 game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt)
 	print("Prompt dipakai:", prompt:GetFullName(), prompt.ActionText)
 end)
 
 -- Auto ambil hewan yang siap (ReadyGlow)
-
 local function collectReady()
 	myPlot = (myPlot and myPlot.Parent) and myPlot or findPlot()
 	local creatures = myPlot and myPlot:FindFirstChild("Creatures")
@@ -465,9 +522,8 @@ local function collectReady()
 				lock()
 				local back = root.CFrame
 				root.CFrame = creature:GetPivot() + Vector3.new(0, 3, 0)
-				task.wait(0.3)
-				fireproximityprompt(prompt)
-				task.wait(prompt.HoldDuration + 0.3)
+				task.wait(0.1)
+				safeFire(prompt)
 				root.CFrame = back
 				unlock()
 			else
@@ -478,23 +534,21 @@ local function collectReady()
 end
 
 task.spawn(function()
-	while task.wait(2) do
+	while task.wait(0.3) do
 		if autoReady then collectReady() end
 	end
 end)
 
-
--- Jual dari folder Creatures saat penuh
+-- Jual dari folder Creatures saat penuh (hanya prompt sell/jual yang gratis)
 local function sellPrompt(creature)
-	local first
 	for _, obj in ipairs(creature:GetDescendants()) do
 		if obj:IsA("ProximityPrompt") and obj.Enabled then
 			local text = (obj.Name .. " " .. obj.ActionText):lower()
-			if text:find("sell") or text:find("jual") then return obj end
-			first = first or obj
+			if (text:find("sell") or text:find("jual")) and not isPaid(obj) then
+				return obj
+			end
 		end
 	end
-	return first
 end
 
 local function sellOne()
@@ -507,12 +561,11 @@ local function sellOne()
 		lock()
 		local back = root.CFrame
 		root.CFrame = creature:GetPivot() + Vector3.new(0, 3, 0)
-		task.wait(0.4) -- tunggu prompt muncul
+		task.wait(0.15) -- tunggu prompt muncul
 		local prompt = sellPrompt(creature)
 		if prompt then
 			print("Jual:", creature.Name, prompt.ActionText)
-			fireproximityprompt(prompt)
-			task.wait(prompt.HoldDuration + 0.3)
+			safeFire(prompt)
 		end
 		root.CFrame = back
 		unlock()
@@ -521,7 +574,7 @@ local function sellOne()
 end
 
 task.spawn(function()
-	while task.wait(1) do
+	while task.wait(0.3) do
 		if sellWhenFull then sellOne() end
 	end
 end)
