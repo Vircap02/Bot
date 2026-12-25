@@ -727,7 +727,8 @@ local function handleCageAndCash(plot)
 		return
 	end
 
-	if collectingCash then
+	-- Masih ada incubator kosong: utamakan ambil cage, collect hanya kalau tidak ada cage
+	if collectingCash and not prompt then
 		claimSlots(plot, true)
 		return
 	end
