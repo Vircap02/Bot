@@ -16,25 +16,32 @@ end)
 
 if not ok then
     warn("LOADER GAGAL: " .. tostring(files))
-    Window:Notif("Gagal ambil daftar script", 5, "bahaya")
+    Tab:Label("Gagal: " .. tostring(files))
     return
 end
 
-local tombol = {}
+local baris = {}
+local salin = setclipboard or toclipboard
 
 local function saring(teks)
     teks = teks:lower()
-    for name, el in pairs(tombol) do
-        el:Tampil(name:lower():find(teks, 1, true) ~= nil)
+    for name, item in pairs(baris) do
+        local cocok = name:lower():find(teks, 1, true) ~= nil
+        item.jalan:Tampil(cocok)
+        item.copy:Tampil(cocok)
     end
 end
 
 local cari = Tab:Kotak("Cari", saring, "", "ketik nama script...")
 
+local Kisi = Tab:Grid(2)
+
 for _, name in ipairs(files) do
-    tombol[name] = Tab:Tombol(name, function()
+    local url = BASE .. "&file=" .. HttpService:UrlEncode(name)
+
+    local jalan = Kisi:Tombol(name, function()
         local sukses, err = pcall(function()
-            loadstring(game:HttpGet(BASE .. "&file=" .. HttpService:UrlEncode(name)))()
+            loadstring(game:HttpGet(url))()
         end)
         if sukses then
             Window:Notif(name .. " dijalankan", 2, "sukses")
@@ -43,13 +50,21 @@ for _, name in ipairs(files) do
             Window:Notif(name .. " gagal, cek F9", 3, "bahaya")
         end
     end, 3)
+
+    local copy = Kisi:Tombol("Copy", function()
+        if salin then
+            salin('loadstring(game:HttpGet("' .. url .. '"))()')
+            Window:Notif("Loadstring " .. name .. " disalin", 2, "sukses")
+        else
+            Window:Notif("Executor tidak mendukung clipboard", 3, "bahaya")
+        end
+    end, 1)
+
+    baris[name] = { jalan = jalan, copy = copy }
 end
 
--- search langsung saat mengetik
 if cari.SaatKetik then
     cari:SaatKetik(saring)
-else
-    warn("SaatKetik belum ada: upload library.lua yang baru ke GitHub")
 end
 cari:Set("")
 saring("")
