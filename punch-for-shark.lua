@@ -26,8 +26,6 @@ local cfg = {
 	meter = 0.95,       -- kekuatan lempar (0-1)
 	hitAt = 0.9,        -- pukul saat bar >= nilai ini
 	autoPlace = true,
-	autoSell = true,    -- jual pet yang tidak muat
-	keep = "",          -- nama yang tidak dijual, pisah koma
 }
 
 local Services = RS:WaitForChild("Packages"):WaitForChild("Knit"):WaitForChild("Services")
@@ -99,7 +97,7 @@ end
 local function cast()
 	log("panggil Throwing")
 	call("CastService", "Throwing")
-	task.wait(1.5)
+	task.wait(1)
 	local meter = cfg.meter
 	log("panggil Begin")
 	local data = call("CastService", "Begin", meter)
@@ -128,10 +126,10 @@ local function cast()
 	log("panggil Finish")
 	local res = call("CastService", "Finish", data.Id)
 	local tries = 0
-	while not (res and res.Battle) and tries < 30 and active() do
+	while not (res and res.Battle) and tries < 90 and active() do
 		tries += 1
 		log("Finish belum berhasil, coba lagi", tries, res)
-		task.wait(1.5)
+		task.wait(0.5)
 		res = call("CastService", "Finish", data.Id)
 	end
 	log("Finish:", res, "Battle:", res and res.Battle)
@@ -199,30 +197,6 @@ local function myPlot()
 	end
 end
 
-local function isKept(tool)
-	local name = string.lower(tool.Name)
-	for word in string.gmatch(string.lower(cfg.keep), "[^,]+") do
-		word = string.match(word, "^%s*(.-)%s*$")
-		if word ~= "" and string.find(name, word, 1, true) then return true end
-	end
-	return false
-end
-
-local function sellFrom(tools, first)
-	for i = first, #tools do
-		local tool = tools[i]
-		if not cfg.autoSell then break end
-		if not tool.Parent then continue end
-		if isKept(tool) then log("disimpan:", tool.Name) continue end
-
-		local humanoid = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-		if humanoid then humanoid:UnequipTools() end
-		local res = call("LagoonService", "Sell", tostring(tool:GetAttribute("PetUid")))
-		log("jual:", tool.Name, res)
-		task.wait(0.5)
-	end
-end
-
 local function petTools()
 	local tools = {}
 	for _, container in {LP.Backpack, LP.Character} do
@@ -235,29 +209,17 @@ local function petTools()
 	return tools
 end
 
-local function releaseBestThenSell()
-	local rf = Services.LagoonService.RF:FindFirstChild("ReleaseBest")
-	if not rf then log("ReleaseBest tidak ada, batal jual") return end
-
-	local ok, res = pcall(rf.InvokeServer, rf)
-	log("ReleaseBest:", ok, res)
-	if not ok then return end -- jangan jual kalau gagal
-
-	task.wait(1.5) -- tunggu isi tas diperbarui
-	sellFrom(petTools(), 1)
-end
-
 local function placePets()
 	local plot = myPlot()
 	local center = plot and plot:GetAttribute("LagoonCenter")
 	if not center then notify("Plot/lagoon tidak ditemukan") return end
 
 	teleport(facingZ(center + Vector3.new(0, 6, 0)))
-	task.wait(1)
+	task.wait(0.5)
 
 	-- coba upgrade aquarium dulu (server menolak kalau belum bisa)
 	log("UpgradeAquarium:", call("LagoonService", "UpgradeAquarium"))
-	task.wait(1)
+	task.wait(0.3)
 
 	local tools = petTools()
 
@@ -265,13 +227,12 @@ local function placePets()
 		local humanoid = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
 		if not humanoid then break end
 		humanoid:EquipTool(tool)
-		task.wait(0.5)
+		task.wait(0.25)
 		if call("LagoonService", "Release", tool:GetAttribute("PetUid"), center) == false then
 			notify("Gagal menaruh pet (aquarium mungkin penuh)")
-			if cfg.autoSell then releaseBestThenSell() end
 			break
 		end
-		task.wait(0.5)
+		task.wait(0.25)
 	end
 end
 
@@ -290,7 +251,7 @@ end
 local function farmOnce()
 	status("teleport")
 	teleport(cfg.castCF)
-	task.wait(1.5)
+	task.wait(0.5)
 	if not active() then return end
 
 	status("melempar")
@@ -298,18 +259,18 @@ local function farmOnce()
 	if result and result.Battle then
 		status("bertarung")
 		if fight(result.Battle) then
-			task.wait(2)
+			task.wait(1)
 			if cfg.autoPlace then
 				status("menaruh pet")
 				placePets()
 			end
 		end
-		task.wait(1)
+		task.wait(0.3)
 		resetView()
 	else
 		warn("Cast gagal, ulangi")
 	end
-	task.wait(2)
+	task.wait(0.5)
 end
 
 -- ===== UI =====
