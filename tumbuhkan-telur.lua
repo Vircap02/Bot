@@ -61,9 +61,8 @@ local function safeFire(prompt)
 		warn("Diblokir (berbayar):", prompt:GetFullName())
 		return false
 	end
-	prompt.HoldDuration = 0
 	fireproximityprompt(prompt)
-	task.wait(0.05)
+	task.wait(prompt.HoldDuration + 0.1)
 	return true
 end
 -- =============================================
@@ -232,7 +231,12 @@ local function uiButtonAt(x, y)
 	return false
 end
 
+local sellOne -- diisi di bagian jual
+
 local function clickRing()
+	-- kosongkan 1 slot dulu kalau kandang penuh
+	if sellWhenFull and plotFull() and sellOne then sellOne() end
+
 	local guide = workspace:FindFirstChild("TutorialGuide")
 	local ring = guide and guide:FindFirstChild("Ring")
 	local part = ring and partOf(ring)
@@ -366,28 +370,27 @@ local function placeEgg()
 	end
 end
 
+-- Alur: telur di Nest -> tahan sampai netas -> klik Ring (kandang)
 local function hatchEgg()
 	if nestEmpty() then return end
 	newTool = nil
 	while autoBuy and not nestEmpty() do
 		local nest = getNest()
 		if not nest then return end
-		local crackAt = nest:GetAttribute("CrackAt")
-		if not crackAt or workspace:GetServerTimeNow() >= crackAt then
-			print("[Tetas] StartHold, CrackAt:", crackAt)
-			lock()
-			gotoNest(nest)
-			local open = nest:FindFirstChild("OpenPrompt", true)
-			if open and open.Enabled and fireproximityprompt then
-				print("[Tetas] OpenPrompt:", open:GetFullName())
-				safeFire(open)
-			else
-				local ok, err = pcall(function() return StartHold:InvokeServer() end)
-				if not ok then warn("StartHold gagal:", err) end
-			end
-			unlock()
+		lock()
+		gotoNest(nest)
+		local open = nest:FindFirstChild("OpenPrompt", true)
+		if open and open.Enabled and not isPaid(open) then
+			open:InputHoldBegin()
+			local limit = os.clock() + open.HoldDuration + 0.3
+			while os.clock() < limit and not nestEmpty() do task.wait(0.05) end
+			open:InputHoldEnd()
+		else
+			local ok, err = pcall(function() return StartHold:InvokeServer() end)
+			if not ok then warn("StartHold gagal:", err) end
 		end
-		task.wait(0.1)
+		unlock()
+		task.wait(0.2)
 	end
 
 	if nestEmpty() then
@@ -466,6 +469,8 @@ task.spawn(function()
 			hatchEgg()
 			continue
 		end
+
+		if sellWhenFull and plotFull() then sellOne() end
 
 		stage("Cari telur untuk dibeli, koin " .. tostring(coins))
 		-- urutkan dari yang termurah
@@ -556,7 +561,7 @@ local function sellPrompt(creature)
 	end
 end
 
-local function sellOne()
+function sellOne()
 	myPlot = (myPlot and myPlot.Parent) and myPlot or findPlot()
 	if not plotFull() or not fireproximityprompt then return end
 
