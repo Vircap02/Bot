@@ -23,7 +23,7 @@ end
 
 local cfg = {
 	castCF = facingZ(DEFAULT_POS),
-	meter = 0.95,       -- kekuatan lempar (0-1)
+	meter = 0.3,       -- kekuatan lempar (0-1)
 	hitAt = 0.9,        -- pukul saat bar >= nilai ini
 	autoPlace = true,
 }
@@ -97,7 +97,7 @@ end
 local function cast()
 	log("panggil Throwing")
 	call("CastService", "Throwing")
-	task.wait(1)
+	task.wait(0.5)
 	local meter = cfg.meter
 	log("panggil Begin")
 	local data = call("CastService", "Begin", meter)
@@ -121,15 +121,15 @@ local function cast()
 		task.wait(math.max(0, at - (os.clock() - start)))
 		tap(data.Id, i)
 	end
-	task.wait(math.max(0, duration - (os.clock() - start)) + 0.3)
+	task.wait(math.max(0, duration - (os.clock() - start)) + 0.05)
 
 	log("panggil Finish")
 	local res = call("CastService", "Finish", data.Id)
 	local tries = 0
-	while not (res and res.Battle) and tries < 90 and active() do
+	while not (res and res.Battle) and tries < 180 and active() do
 		tries += 1
 		log("Finish belum berhasil, coba lagi", tries, res)
-		task.wait(0.5)
+		task.wait(0.25)
 		res = call("CastService", "Finish", data.Id)
 	end
 	log("Finish:", res, "Battle:", res and res.Battle)
@@ -145,9 +145,9 @@ local function fight(battle)
 	local limit = os.clock() + 180
 	while active() and os.clock() < limit do
 		local window = call("BattleService", "OpenStrikeWindow", battle.Id)
-		if not window then log("OpenStrikeWindow kosong") task.wait(0.3) continue end
+		if not window then log("OpenStrikeWindow kosong") task.wait() continue end
 
-		task.wait(0.4)
+		task.wait()
 		local timeout = os.clock() + 5
 		while meterPower(window) < cfg.hitAt and os.clock() < timeout do
 			RunService.Heartbeat:Wait()
@@ -170,10 +170,10 @@ local function fight(battle)
 				if not active() then break end
 				task.spawn(call, "BattleService", "UltTap", battle.Id, i)
 			end
-			task.wait(0.4)
+			task.wait()
 			res = nil
-			for _ = 1, 40 do
-				task.wait(0.25)
+			for _ = 1, 600 do
+				task.wait()
 				res = call("BattleService", "UltFinish", battle.Id)
 				if res then break end
 			end
@@ -183,7 +183,7 @@ local function fight(battle)
 			if res.catch then log("MENANG") return true end
 			if res.lost then log("KALAH") return false end
 		end
-		task.wait(1)
+		task.wait()
 	end
 	call("BattleService", "Flee", battle.Id)
 	return false
@@ -215,7 +215,7 @@ local function placePets()
 	if not center then notify("Plot/lagoon tidak ditemukan") return end
 
 	teleport(facingZ(center + Vector3.new(0, 6, 0)))
-	task.wait(0.5)
+	task.wait(0.25)
 
 	-- coba upgrade aquarium dulu (server menolak kalau belum bisa)
 	log("UpgradeAquarium:", call("LagoonService", "UpgradeAquarium"))
@@ -251,7 +251,7 @@ end
 local function farmOnce()
 	status("teleport")
 	teleport(cfg.castCF)
-	task.wait(0.5)
+	task.wait(0.2)
 	if not active() then return end
 
 	status("melempar")
@@ -259,18 +259,17 @@ local function farmOnce()
 	if result and result.Battle then
 		status("bertarung")
 		if fight(result.Battle) then
-			task.wait(1)
+			task.wait(0.4)
 			if cfg.autoPlace then
 				status("menaruh pet")
 				placePets()
 			end
 		end
-		task.wait(0.3)
 		resetView()
 	else
 		warn("Cast gagal, ulangi")
 	end
-	task.wait(0.5)
+	task.wait(0.1)
 end
 
 -- ===== UI =====
