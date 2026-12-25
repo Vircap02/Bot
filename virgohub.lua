@@ -1,7 +1,7 @@
 local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Vircap02/Library/refs/heads/main/library.lua"))()
 local HttpService = game:GetService("HttpService")
 
-local BASE = "https://loader.ffransisco662.workers.dev/?key=KEY_BARU"
+local BASE = "https://loader.ffransisco662.workers.dev/?key=502035"
 
 local Window = Library.new({
     judul = "Virgoboy Hub",
