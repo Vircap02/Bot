@@ -468,7 +468,12 @@ task.spawn(function()
 		end
 
 		stage("Cari telur untuk dibeli, koin " .. tostring(coins))
-		for _, egg in ipairs(Eggs:GetChildren()) do
+		-- urutkan dari yang termurah
+		local list, prices = Eggs:GetChildren(), {}
+		for _, e in ipairs(list) do prices[e] = getPrice(e) or math.huge end
+		table.sort(list, function(a, b) return prices[a] < prices[b] end)
+
+		for _, egg in ipairs(list) do
 			if isPaid(egg) then continue end
 			if selected ~= "Semua" and egg.Name ~= selected then continue end
 			if lastTry[egg] and os.clock() - lastTry[egg] < 1 then continue end
