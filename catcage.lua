@@ -139,6 +139,7 @@ end
 --==============================================================
 
 local dataModule = nil
+local replica = nil -- diisi saat data player selesai dimuat
 
 local function getCashFromModule()
 	if not dataModule then
@@ -168,6 +169,12 @@ local function getCashFromModule()
 end
 
 local function getPlayerCash()
+	-- 0. Data replica player (sumber yang sama dengan menu Index)
+	local data = replica and replica.Data
+	if data and typeof(data.Cash) == "number" then
+		return data.Cash, "replica"
+	end
+
 	-- 1. Module data
 	local ok, cash = pcall(getCashFromModule)
 	if ok and typeof(cash) == "number" then
@@ -183,8 +190,12 @@ local function getPlayerCash()
 	-- 3. Leaderstats
 	local stats = LocalPlayer:FindFirstChild("leaderstats")
 	local stat = stats and (stats:FindFirstChild("Cash") or stats:FindFirstChild("Money"))
-	if stat and typeof(stat.Value) == "number" then
-		return stat.Value
+	if stat then
+		-- leaderstats bisa berupa angka atau teks seperti "1.2M"
+		local value = typeof(stat.Value) == "number" and stat.Value or parseCashText(stat.Value)
+		if value then
+			return value, "leaderstats"
+		end
 	end
 
 	-- 4. Teks di GUI
@@ -402,7 +413,7 @@ end
 --  INDEX (lewati cat yang sudah didapat)
 --==============================================================
 
-local Registry, CatUtil, replica = nil, nil, nil
+local Registry, CatUtil = nil, nil
 local catLookup, mutationLookup = {}, {}
 
 task.spawn(function()
@@ -699,7 +710,8 @@ local function handleCageAndCash(plot)
 	-- Cash kurang buat hatch: kumpulkan sampai Target Cash
 	if not prompt and tooExpensive then
 		collectingCash = true
-	elseif collectingCash and cash >= math.max(State.TargetCash, redCost) then
+	-- Target Cash diutamakan; harga merah hanya dipakai kalau Target Cash = 0
+	elseif collectingCash and cash >= (State.TargetCash > 0 and State.TargetCash or redCost) then
 		collectingCash = false
 		redCost = 0
 	end
@@ -727,6 +739,24 @@ local function handleCageAndCash(plot)
 	if prompt and os.clock() - lastPromptTime >= State.PromptDelay then
 		lastPromptTime = os.clock()
 		triggerPrompt(prompt)
+	end
+end
+
+local function printCashInfo()
+	local cash, source = getPlayerCash()
+	local report = ("Cash terbaca: %s (%s) | Target: %s | Harga merah: %s | Mode collect: %s | Incubator penuh: %s"):format(
+		tostring(cash), source or "lainnya", tostring(State.TargetCash), tostring(redCost),
+		tostring(collectingCash), tostring(areIncubatorsFull(getPlot())))
+
+	if replica then
+		for key, value in pairs(replica.Data) do
+			report = report .. "\n" .. tostring(key) .. " = " .. tostring(value)
+		end
+	end
+
+	print(report)
+	if typeof(setclipboard) == "function" then
+		setclipboard(report)
 	end
 end
 
@@ -1053,9 +1083,11 @@ addToggle(MainTab, "Skip Cat yang Sudah di Index", "SkipIndexed")
 MainTab:CreateButton({ Name = "Cek Info Cage (Debug)", Callback = printCageInfo })
 
 MainTab:CreateSection("Pengaturan Cash")
-addInput(MainTab, "Target Cash", "Contoh: 250K atau 5M (0 = ikut harga hatch)", function(text)
+addInput(MainTab, "Target Cash", "Contoh: 500M (0 = ikut harga merah)", function(text)
 	State.TargetCash = parseCashText(text) or 0
 end)
+
+MainTab:CreateButton({ Name = "Cek Info Cash (Debug)", Callback = printCashInfo })
 
 MainTab:CreateSection("Delay")
 addSlider(MainTab, "Toleransi Lockpick (Derajat)", "PickTolerance", 0, 30, 1)
