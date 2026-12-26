@@ -1,24 +1,27 @@
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Vircap02/Library/refs/heads/main/library.lua"))()
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Vircap02/Library/refs/heads/main/library.lua"))() 
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local FishSellRemote = ReplicatedStorage:WaitForChild("FishSellRemote")
 
 local Window = Library.new({
-	judul = "Fishing Hub",
+	judul = "Catch the Biggest Fish",
 	subjudul = "Virgohub",
 	profil = true,
 	fps = true,
-})
+}) 
 
-local Utama = Window:Tab("Utama")
-Utama:Bagian("Auto Mancing")
+local Utama = Window:Tab("Utama") 
+Utama:Bagian("Auto Mancing") 
 
 local autoMancingAktif = false
 local maxTungguGigit = 25
 local tinggiLempar = 2.4000000953674316
+local sedangMenjual = false
 
 local function ambilTitikLemparTengah()
 	local seaZone = workspace:FindFirstChild("SeaZone")
@@ -122,51 +125,115 @@ local function tembakRemoteLempar(tool, targetVec)
 	return false
 end
 
+local function dapatkanPromptMarket()
+	local seaZone = workspace:FindFirstChild("SeaZone")
+	local fishMarket = seaZone and seaZone:FindFirstChild("FishMarket")
+	local counter = fishMarket and fishMarket:FindFirstChild("Counter")
+	local prompt = counter and counter:FindFirstChild("FishSellPrompt")
+	return counter, prompt
+end
+
+local function jualSemuaSekali()
+	if sedangMenjual then
+		return
+	end
+
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		return
+	end
+
+	local counter, prompt = dapatkanPromptMarket()
+	if not counter or not prompt then
+		Window:Notif("FishSellPrompt tidak ditemukan!", 2, "bahaya") 
+		return
+	end
+
+	sedangMenjual = true
+	local posisiAwal = hrp.CFrame
+
+	-- 1. Teleport sementara ke depan Counter FishMarket
+	hrp.CFrame = counter.CFrame * CFrame.new(0, 3, 4)
+	task.wait(0.25)
+
+	-- 2. Picu FishSellPrompt agar sesi toko aktif
+	if typeof(fireproximityprompt) == "function" then
+		pcall(fireproximityprompt, prompt)
+		task.wait(0.2)
+	end
+
+	-- 3. Kirim perintah get & sellAll ke server
+	pcall(function()
+		FishSellRemote:FireServer("get")
+		task.wait(0.1)
+		FishSellRemote:FireServer("sellAll")
+	end)
+
+	task.wait(0.3)
+
+	-- 4. Tutup FishMarketGui jika sempat terbuka
+	local marketGui = PlayerGui:FindFirstChild("FishMarketGui")
+	if marketGui and marketGui:IsA("ScreenGui") then
+		marketGui.Enabled = false
+	end
+
+	-- 5. Kembali ke posisi mancing semula
+	if hrp.Parent then
+		hrp.CFrame = posisiAwal
+	end
+
+	sedangMenjual = false
+	Window:Notif("Sell All selesai!", 2, "sukses") 
+end
+
 Utama:Slider("Batas Tunggu Gigit", 5, 40, 25, function(nilai)
 	maxTungguGigit = nilai
-end, "d", 1)
+end, "d", 1) 
 
 Utama:Saklar("Auto Mancing", function(aktif)
 	autoMancingAktif = aktif
 
 	if not aktif then
-		Window:Notif("Auto Mancing dimatikan.", 2, "peringatan")
+		Window:Notif("Auto Mancing dimatikan.", 2, "peringatan") 
 		return
 	end
 
-	Window:Notif("Auto Mancing aktif!", 2, "sukses")
+	Window:Notif("Auto Mancing aktif!", 2, "sukses") 
 
 	task.spawn(function()
 		while autoMancingAktif do
-			local char = LocalPlayer.Character
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			local tool = char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))
+			if not sedangMenjual then
+				local char = LocalPlayer.Character
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				local tool = char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))
 
-			if char and hrp and tool then
-				local targetVec = ambilTitikLemparTengah()
-				hadapkanKePosisi(hrp, targetVec)
+				if char and hrp and tool then
+					local targetVec = ambilTitikLemparTengah()
+					hadapkanKePosisi(hrp, targetVec)
 
-				if not sedangMenungguGigit() and not sedangClickFast() then
-					tembakRemoteLempar(tool, targetVec)
-				end
-
-				local mulaiTunggu = os.clock()
-				while autoMancingAktif and not sedangClickFast() and (os.clock() - mulaiTunggu) < maxTungguGigit do
-					if not (char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))) then
-						break
+					if not sedangMenungguGigit() and not sedangClickFast() then
+						tembakRemoteLempar(tool, targetVec)
 					end
-					RunService.Heartbeat:Wait()
-				end
 
-				if autoMancingAktif and sedangClickFast() then
-					local mulaiSpam = os.clock()
-					while autoMancingAktif and sedangClickFast() and (os.clock() - mulaiSpam) < 12 do
-						local aktifTool = char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))
-						if not aktifTool then
+					local mulaiTunggu = os.clock()
+					while autoMancingAktif and not sedangMenjual and not sedangClickFast() and (os.clock() - mulaiTunggu) < maxTungguGigit do
+						if not (char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))) then
 							break
 						end
-						tembakRemoteLempar(aktifTool, targetVec)
 						RunService.Heartbeat:Wait()
+					end
+
+					if autoMancingAktif and not sedangMenjual and sedangClickFast() then
+						local mulaiSpam = os.clock()
+						while autoMancingAktif and not sedangMenjual and sedangClickFast() and (os.clock() - mulaiSpam) < 12 do
+							local aktifTool = char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))
+							if not aktifTool then
+								break
+							end
+							tembakRemoteLempar(aktifTool, targetVec)
+							RunService.Heartbeat:Wait()
+						end
 					end
 				end
 			end
@@ -174,4 +241,10 @@ Utama:Saklar("Auto Mancing", function(aktif)
 			task.wait(0.25)
 		end
 	end)
-end, false)
+end, false) 
+
+Utama:Bagian("Jual Ikan") 
+
+Utama:Tombol("Sell All (Once)", function()
+	jualSemuaSekali()
+end, 1) 
