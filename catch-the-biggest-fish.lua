@@ -18,7 +18,8 @@ local Window = Library.new({
 local Utama = Window:Tab("Utama")
 Utama:Bagian("Auto Play")
 
-local autoPlayAktif = false
+local autoMancingAktif = false
+local autoSellAllAktif = false
 local targetJumlahIkan = 30
 local maxTungguGigit = 25
 local tinggiLempar = 2.4000000953674316
@@ -250,23 +251,58 @@ local function tembakRemoteLempar(tool, targetVec)
 	return false
 end
 
-local function dapatkanPromptMarket()
-	local seaZone = workspace:FindFirstChild("SeaZone")
-	local fishMarket = seaZone and seaZone:FindFirstChild("FishMarket")
-	local counter = fishMarket and fishMarket:FindFirstChild("Counter")
-	local prompt = counter and counter:FindFirstChild("FishSellPrompt")
-	return counter, prompt
-end
-
 local function tungguBagKosong(batasWaktu)
 	batasWaktu = batasWaktu or 10
 	local mulai = os.clock()
 
-	while autoPlayAktif and not tasSudahKosong() and (os.clock() - mulai) < batasWaktu do
+	while autoSellAllAktif and not tasSudahKosong() and (os.clock() - mulai) < batasWaktu do
 		task.wait(0.25)
 	end
 
 	return tasSudahKosong()
+end
+
+local function jalankanAutoMancing()
+	task.spawn(function()
+		while autoMancingAktif do
+			if not sedangMenjual then
+				local char = LocalPlayer.Character
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				local tool = char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))
+
+				if char and hrp and tool then
+					local targetVec = ambilTargetPondFish(hrp)
+					hadapkanKePosisi(hrp, targetVec)
+
+					if not sedangMenungguGigit() and not sedangClickFast() then
+						tembakRemoteLempar(tool, targetVec)
+					end
+
+					local mulaiTunggu = os.clock()
+					while autoMancingAktif and not sedangMenjual and not sedangClickFast() and (os.clock() - mulaiTunggu) < maxTungguGigit do
+						if not (char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))) then
+							break
+						end
+						RunService.Heartbeat:Wait()
+					end
+
+					if autoMancingAktif and not sedangMenjual and sedangClickFast() then
+						local mulaiSpam = os.clock()
+						while autoMancingAktif and not sedangMenjual and sedangClickFast() and (os.clock() - mulaiSpam) < 12 do
+							local aktifTool = char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))
+							if not aktifTool then
+								break
+							end
+							tembakRemoteLempar(aktifTool, targetVec)
+							RunService.Heartbeat:Wait()
+						end
+					end
+				end
+			end
+
+			task.wait(0.25)
+		end
+	end)
 end
 
 local function jualSemuaOtomatis()
@@ -274,32 +310,11 @@ local function jualSemuaOtomatis()
 		return
 	end
 
-	local char = LocalPlayer.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not char or not hrp then
-		return
-	end
-
-	local counter, prompt = dapatkanPromptMarket()
-	if not counter or not prompt then
-		Window:Notif("FishSellPrompt tidak ditemukan!", 2, "bahaya")
-		return
-	end
-
 	sedangMenjual = true
-	Window:Notif("Tas penuh (" .. tostring(ambilJumlahIkanSaatIni()) .. "), teleport ke market...", 2, "peringatan")
-
-	local posisiAwal = hrp.CFrame
-
-	hrp.CFrame = counter.CFrame * CFrame.new(0, 3, 4)
-	task.wait(0.25)
+	Window:Notif("Target tercapai (" .. tostring(ambilJumlahIkanSaatIni()) .. "), menjalankan Auto Sell...", 2, "peringatan")
 
 	local mulaiJual = os.clock()
-	while autoPlayAktif and not tasSudahKosong() and (os.clock() - mulaiJual) < 10 do
-		if typeof(fireproximityprompt) == "function" then
-			pcall(fireproximityprompt, prompt)
-		end
-
+	while autoSellAllAktif and not tasSudahKosong() and (os.clock() - mulaiJual) < 10 do
 		pcall(function()
 			FishSellRemote:FireServer("get")
 			task.wait(0.1)
@@ -317,18 +332,23 @@ local function jualSemuaOtomatis()
 	end
 
 	if tasSudahKosong() then
-		Window:Notif("Tas kosong, balik mancing!", 2, "sukses")
+		Window:Notif("Semua ikan terjual!", 2, "sukses")
 	else
-		Window:Notif("Batas tunggu habis, balik mancing...", 2, "peringatan")
-	end
-
-	char = LocalPlayer.Character
-	hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if hrp and hrp.Parent then
-		hrp.CFrame = posisiAwal
+		Window:Notif("Batas waktu Auto Sell habis.", 2, "peringatan")
 	end
 
 	sedangMenjual = false
+end
+
+local function jalankanAutoSellAll()
+	task.spawn(function()
+		while autoSellAllAktif do
+			if not sedangMenjual and tasSudahPenuh() then
+				jualSemuaOtomatis()
+			end
+			task.wait(0.3)
+		end
+	end)
 end
 
 Utama:Slider("Target Jumlah Ikan", 1, 100, 30, function(nilai)
@@ -339,58 +359,26 @@ Utama:Slider("Batas Tunggu Gigit", 5, 40, 25, function(nilai)
 	maxTungguGigit = nilai
 end, "d", 1)
 
-Utama:Saklar("Auto Play", function(aktif)
-	autoPlayAktif = aktif
+Utama:Saklar("Auto Mancing", function(aktif)
+	autoMancingAktif = aktif
 
 	if not aktif then
-		Window:Notif("Auto Play dimatikan.", 2, "peringatan")
+		Window:Notif("Auto Mancing dimatikan.", 2, "peringatan")
 		return
 	end
 
-	Window:Notif("Auto Play aktif!", 2, "sukses")
+	Window:Notif("Auto Mancing aktif!", 2, "sukses")
+	jalankanAutoMancing()
+end, false)
 
-	task.spawn(function()
-		while autoPlayAktif do
-			if not sedangMenjual then
-				if tasSudahPenuh() then
-					jualSemuaOtomatis()
-				else
-					local char = LocalPlayer.Character
-					local hrp = char and char:FindFirstChild("HumanoidRootPart")
-					local tool = char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))
+Utama:Saklar("Auto Sell All", function(aktif)
+	autoSellAllAktif = aktif
 
-					if char and hrp and tool then
-						local targetVec = ambilTargetPondFish(hrp)
-						hadapkanKePosisi(hrp, targetVec)
+	if not aktif then
+		Window:Notif("Auto Sell All dimatikan.", 2, "peringatan")
+		return
+	end
 
-						if not sedangMenungguGigit() and not sedangClickFast() then
-							tembakRemoteLempar(tool, targetVec)
-						end
-
-						local mulaiTunggu = os.clock()
-						while autoPlayAktif and not sedangMenjual and not tasSudahPenuh() and not sedangClickFast() and (os.clock() - mulaiTunggu) < maxTungguGigit do
-							if not (char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))) then
-								break
-							end
-							RunService.Heartbeat:Wait()
-						end
-
-						if autoPlayAktif and not sedangMenjual and not tasSudahPenuh() and sedangClickFast() then
-							local mulaiSpam = os.clock()
-							while autoPlayAktif and not sedangMenjual and not tasSudahPenuh() and sedangClickFast() and (os.clock() - mulaiSpam) < 12 do
-								local aktifTool = char and (char:FindFirstChild("FishingRod") or char:FindFirstChildOfClass("Tool"))
-								if not aktifTool then
-									break
-								end
-								tembakRemoteLempar(aktifTool, targetVec)
-								RunService.Heartbeat:Wait()
-							end
-						end
-					end
-				end
-			end
-
-			task.wait(0.25)
-		end
-	end)
+	Window:Notif("Auto Sell All aktif!", 2, "sukses")
+	jalankanAutoSellAll()
 end, false)
