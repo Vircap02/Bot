@@ -54,7 +54,8 @@ local State = {
 	-- Farm
 	AutoPlay = true, -- langsung ON saat di-execute
 	ActiveToken = nil,
-	CageFilter = "Semua",
+	CageFilter = "Semua", -- jenis cage
+	RarityFilter = "Semua",
 	SkipIndexed = true,
 	PickTolerance = 8, -- derajat
 	PromptDelay = 0.6,
@@ -64,6 +65,7 @@ local State = {
 
 	-- Egg & Incubator
 	DiscardTimeout = 3.5,
+	DiscardLimit = 3, -- buang telur sekian kali, lalu collect 1 putaran
 	IncubatorDelay = 0.4,
 
 	-- Claim
@@ -323,26 +325,6 @@ end
 --  CAGE
 --==============================================================
 
-local function getCageCategory(cage)
-	local name = cage.Name:lower()
-	if name:find("big") then
-		return "Besar"
-	elseif name:find("small") or name:find("mini") then
-		return "Kecil"
-	end
-
-	local cat = cage:FindFirstChild("CageCat")
-	local scale = cat and cat:GetAttribute("SizeScale")
-	if typeof(scale) == "number" then
-		if scale < 0.9 then
-			return "Kecil"
-		elseif scale > 1.3 then
-			return "Besar"
-		end
-	end
-	return "Sedang"
-end
-
 local function isCostName(name)
 	local low = tostring(name):lower()
 	return low:find("cost") or low:find("price") or low:find("hatch")
@@ -397,16 +379,6 @@ local function findSavePrompt(cage)
 		return prompt, part
 	end
 	return nil, nil
-end
-
-local function matchesFilter(cage)
-	local filter = State.CageFilter
-	if filter == "Semua" then
-		return true
-	elseif filter == "BigCage" then
-		return cage.Name:lower():find("big") ~= nil
-	end
-	return getCageCategory(cage) == filter
 end
 
 --==============================================================
@@ -489,6 +461,103 @@ local function identifyCageCat(cage)
 	return catId, mutation or "Normal"
 end
 
+--==============================================================
+--  RARITY & FILTER
+--==============================================================
+
+local RARITIES = { "Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic", "Secret" }
+
+-- Samakan penulisan, misalnya "Mythical" dianggap "Mythic"
+local function normalizeRarity(value)
+	if typeof(value) == "table" then
+		value = value.Name or value.DisplayName
+	end
+	if typeof(value) ~= "string" then
+		return nil
+	end
+	local low = value:gsub("<.->", ""):lower():match("^%s*(.-)%s*$")
+	if low == "" then
+		return nil
+	end
+	return low == "mythical" and "mythic" or low
+end
+
+local function getRegistryRarity(catId)
+	local info = catId and Registry and Registry.Cats[catId]
+	if typeof(info) ~= "table" then
+		return nil
+	end
+	return normalizeRarity(info.Rarity or info.rarity or info.Tier)
+end
+
+local function getCageRarity(cage)
+	-- 1. Data cat di Registry game
+	local rarity = getRegistryRarity((identifyCageCat(cage)))
+	if rarity then
+		return rarity
+	end
+
+	-- 2. Cadangan: attribute, value, atau teks di cage
+	for _, object in ipairs({ cage, table.unpack(cage:GetDescendants()) }) do
+		rarity = normalizeRarity(object:GetAttribute("Rarity"))
+		if rarity then
+			return rarity
+		end
+		if object:IsA("StringValue") and object.Name == "Rarity" then
+			return normalizeRarity(object.Value)
+		elseif object:IsA("TextLabel") then
+			local text = normalizeRarity(object.Text)
+			for _, name in ipairs(RARITIES) do
+				if text == name:lower() then
+					return text
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function matchesFilter(cage)
+	-- Jenis cage sesuai nama di workspace.Cages
+	if State.CageFilter ~= "Semua" and cage.Name ~= State.CageFilter then
+		return false
+	end
+	if State.RarityFilter == "Semua" then
+		return true
+	end
+	return getCageRarity(cage) == normalizeRarity(State.RarityFilter)
+end
+
+-- Pilihan dropdown: daftar dasar + rarity lain yang ada di game
+local function getRarityOptions()
+	local start = os.clock()
+	while not Registry and os.clock() - start < 3 do
+		task.wait(0.1)
+	end
+
+	local options = { "Semua" }
+	local seen = {}
+	for _, name in ipairs(RARITIES) do
+		table.insert(options, name)
+		seen[name:lower()] = true
+	end
+
+	pcall(function()
+		for _, info in pairs(Registry.Cats) do
+			local raw = info.Rarity or info.rarity or info.Tier
+			if typeof(raw) == "table" then
+				raw = raw.Name or raw.DisplayName
+			end
+			local key = normalizeRarity(raw)
+			if key and not seen[key] then
+				seen[key] = true
+				table.insert(options, raw)
+			end
+		end
+	end)
+	return options
+end
+
 local function isIndexed(cage)
 	local index = replica and replica.Data.Index
 	if not index then
@@ -508,7 +577,14 @@ local function printCageInfo()
 			break
 		end
 		local catId, mutation = identifyCageCat(cage)
-		table.insert(lines, ("== %s | cat: %s | mutasi: %s"):format(cage.Name, tostring(catId), mutation))
+		table.insert(lines, ("== %s | cat: %s | mutasi: %s | rarity: %s"):format(
+			cage.Name, tostring(catId), mutation, tostring(getCageRarity(cage))))
+		local info = catId and Registry and Registry.Cats[catId]
+		if typeof(info) == "table" then
+			for key, value in pairs(info) do
+				table.insert(lines, ("Registry.%s = %s"):format(tostring(key), tostring(value)))
+			end
+		end
 		for _, object in ipairs({ cage, table.unpack(cage:GetDescendants()) }) do
 			for key, value in pairs(object:GetAttributes()) do
 				table.insert(lines, ("%s.%s = %s"):format(object.Name, key, tostring(value)))
@@ -676,6 +752,24 @@ local function getCardPrice()
 	return parseCashText(text:match("[%d%.]+%s*[KMBTkmbt]?") or "") or 0
 end
 
+local discardCount = 0
+local lastDiscardTime = 0
+local forceCollect = false
+
+local function countDiscard()
+	-- Telur yang sama jangan terhitung dua kali kalau server lambat
+	if os.clock() - lastDiscardTime < 1.5 then
+		return
+	end
+	lastDiscardTime = os.clock()
+
+	discardCount += 1
+	if discardCount >= State.DiscardLimit then
+		discardCount = 0
+		forceCollect = true
+	end
+end
+
 local function handleCarriedEgg(plot)
 	carryStartTime = carryStartTime or os.clock()
 
@@ -697,6 +791,7 @@ local function handleCarriedEgg(plot)
 			redCost = getCardPrice()
 		end
 		Remote.DiscardEgg:FireServer()
+		countDiscard()
 		carryStartTime = nil
 		failedFlag = false
 		collectingCash = true -- gagal hatch: auto collect sampai Target Cash
@@ -767,6 +862,8 @@ local function farmStep()
 		failedFlag = false
 		collectingCash = false
 		redCost = 0
+		discardCount = 0
+		forceCollect = false
 		return
 	end
 
@@ -779,6 +876,13 @@ local function farmStep()
 
 	carryStartTime = nil
 	failedFlag = false
+
+	-- Sudah buang telur 3x: collect semua slot 1 putaran, lalu lanjut farm
+	if forceCollect then
+		claimSlots(plot, true)
+		forceCollect = false
+		return
+	end
 
 	local ready, readyCF = getReadyIncubator(plot)
 	if ready and Remote.OpenIncubator then
@@ -1071,14 +1175,19 @@ MainTab:CreateSection("Auto Farm")
 -- 1 tombol: lockpick, ambil cage, hatch, discard, buka incubator, claim uang
 addToggle(MainTab, "Auto Farm (Semua Fitur)", "AutoPlay")
 
-MainTab:CreateDropdown({
-	Name = "Filter Target Cage",
-	Options = { "Semua", "BigCage", "Kecil", "Sedang", "Besar" },
-	CurrentOption = { State.CageFilter },
-	Callback = function(option)
-		State.CageFilter = type(option) == "table" and (option[1] or "Semua") or option
-	end,
-})
+local function addDropdown(tab, name, key, options)
+	tab:CreateDropdown({
+		Name = name,
+		Options = options,
+		CurrentOption = { State[key] },
+		Callback = function(option)
+			State[key] = type(option) == "table" and (option[1] or "Semua") or option
+		end,
+	})
+end
+
+addDropdown(MainTab, "Filter Jenis Cage", "CageFilter", { "Semua", "SmallCage", "MediumCage", "BigCage" })
+addDropdown(MainTab, "Filter Rarity", "RarityFilter", getRarityOptions())
 
 addToggle(MainTab, "Skip Cat yang Sudah di Index", "SkipIndexed")
 MainTab:CreateButton({ Name = "Cek Info Cage (Debug)", Callback = printCageInfo })
@@ -1094,6 +1203,7 @@ MainTab:CreateSection("Delay")
 addSlider(MainTab, "Toleransi Lockpick (Derajat)", "PickTolerance", 0, 30, 1)
 MainTab:CreateButton({ Name = "Cek Info Lockpick (Debug)", Callback = printLockpickInfo })
 addSlider(MainTab, "Discard Timeout (Detik)", "DiscardTimeout", 1.0, 10.0, 0.5)
+addSlider(MainTab, "Collect Setelah Buang Telur (x)", "DiscardLimit", 1, 10, 1)
 addSlider(MainTab, "Open Incubator Delay (Detik)", "IncubatorDelay", 0.1, 2.0, 0.05)
 
 ---------------- Upgrades ----------------
